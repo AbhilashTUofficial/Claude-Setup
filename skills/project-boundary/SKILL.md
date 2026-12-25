@@ -1,7 +1,7 @@
 ---
 
 name: project-boundary
-description: "Define and enforce a developer-controlled modification boundary for the current codebase. Keeps Claude from changing files, features, folders, functions, components, routes, services, APIs, branches, or other project areas outside the explicitly assigned scope. Boundaries are composable, can be saved as named presets, temporarily disabled, reverted, or reset. Invoke as "/project-boundary", "/project-boundary set", or "/project-boundary {boundary-definition}"."
+description: "Define and enforce a developer-controlled modification boundary for the current codebase. Keeps Claude from changing files, features, folders, functions, components, routes, services, APIs, branches, or other project areas outside the explicitly assigned scope. Boundaries are composable, can be saved as named presets, temporarily disabled, reverted, or reset. Invoke as \"/project-boundary\", \"/project-boundary set\", or \"/project-boundary {boundary-definition}\"."
 ---
 
 ---
