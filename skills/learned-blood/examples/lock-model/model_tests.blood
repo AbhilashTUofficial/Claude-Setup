@@ -1,0 +1,71 @@
+namespace model
+
+@derive(Copy, Eq, Ord, Hash)
+enum Pc { Idle, Saw, In }
+
+@derive(Copy, Eq, Ord, Hash)
+struct S { locked: bool, a: Pc, b: Pc }
+
+@derive(Copy, Eq, Ord, Hash)
+enum Act { Look { who: u8 }, Enter { who: u8 }, Leave { who: u8 } }
+
+/// `atomic: false` looks at the lock and takes it in two steps, so both can get in.
+@derive(Copy)
+struct Lock { atomic: bool }
+
+fn pc(s: S, who: u8) -> Pc { if who == 0 { s.a } else { s.b } }
+fn set(s: S, who: u8, p: Pc, locked: bool) -> S {
+    if who == 0 { S { locked, a: p, b: s.b } } else { S { locked, a: s.a, b: p } }
+}
+
+impl verify.Model<S, Act> for Lock {
+    fn init(_m: Self, mut out: Vec<S>) { out.push(S { locked: false, a: .Idle, b: .Idle }) }
+    fn actions(_m: Self, _s: S, mut out: Vec<Act>) {
+        for w in 0..2u8 {
+            out.push(.Look { who: w })
+            out.push(.Enter { who: w })
+            out.push(.Leave { who: w })
+        }
+    }
+    fn step(m: Self, s: S, a: Act) -> Option<S> {
+        match a {
+            .Look { who } => if pc(s, who) is .Idle && !s.locked {
+                if m.atomic { .Some(set(s, who, .In, true)) } else { .Some(set(s, who, .Saw, s.locked)) }
+            } else { .None }
+            .Enter { who } => if pc(s, who) is .Saw { .Some(set(s, who, .In, true)) } else { .None }
+            .Leave { who } => if pc(s, who) is .In { .Some(set(s, who, .Idle, false)) } else { .None }
+        }
+    }
+    fn check(_m: Self, s: S, mut out: Vec<verify.FailureId>) {
+        if s.a is .In && s.b is .In {
+            out.push(verify.FailureId.invariant("state", .Custom("both_inside")))
+        }
+    }
+}
+
+impl verify.Named<Act> for Lock {
+    fn action_name(_m: Self, a: Act) -> str {
+        match a {
+            .Look { who } => "look($who)"
+            .Enter { who } => "enter($who)"
+            .Leave { who } => "leave($who)"
+        }
+    }
+}
+
+test "atomic lock is proved safe" {
+    let sp = verify.spec<Lock, S, Act>(Lock { atomic: true })
+    let got = sp.try_explore(.{ name: "lock" })
+    assert got.verdict is .Proved { .. }
+}
+
+test "check then set is caught" {
+    let sp = verify.spec<Lock, S, Act>(Lock { atomic: false })
+    let got = sp.try_explore(.{ name: "lock" })
+    assert got.verdict is .Violated { .. }
+}
+
+test "broken lock shown through the asserting driver" {
+    let sp = verify.spec<Lock, S, Act>(Lock { atomic: false })
+    let _ = sp.explore(.{ name: "lock" })
+}

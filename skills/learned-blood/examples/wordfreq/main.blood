@@ -1,0 +1,48 @@
+/// Written only from learned-blood/references: top words, with a stop-list service and a property test.
+namespace wordfreq
+
+service Stop { fn skip(word: str) -> bool; }
+layer Stop.None: Stop { fn skip(_word: str) -> bool { false } }
+layer Stop.The: Stop needs { Stop } { fn skip(word: str) -> bool { word == "the" || Stop.skip(word) } }
+
+@derive(std.Json, Eq, Show)
+pub struct Row { pub word: str, pub count: u64 }
+
+@derive(Eq, Show)
+pub enum FreqError { Empty }
+
+pub fn top(text: str, limit: u64) -> Vec<Row> needs { Stop } fails { FreqError } requires limit > 0 {
+    let index: Map<str, u64> = Map.new()
+    let out: Vec<Row> = []
+    for line in text.lines() {
+        for word in line.split(" ") {
+            if word.is_empty() || Stop.skip(word) { continue }
+            if index.lookup(word) is .Some(i) { out[i].count += 1 }
+            else { index.insert(word.clone(), out.len()); out.push(Row { word: word.clone(), count: 1 }) }
+        }
+    }
+    if out.is_empty() { fail FreqError.Empty }
+    out.sort_by { a, b => match b.count.cmp(a.count) { .Equal => a.word.cmp(b.word), o => o } }
+    while out.len() > limit { let _ = out.pop() ?? break }
+    out
+}
+
+test "counts, order, limit" {
+    provide { Stop.None } {
+        assert top("b a\na the", 2)? == [Row { word: "a", count: 2 }, Row { word: "b", count: 1 }]
+    }
+}
+test "stop words wrap the base layer" {
+    provide { Stop.None, Stop.The } { assert (try top("the the", 3)) is .Err(.Empty) }
+}
+test "json" {
+    provide { Stop.None } { assert std.json.encode(top("x", 1)?) == "[{\"word\":\"x\",\"count\":1}]" }
+}
+test "counts add up" (seed: u64, mut t: std.Tape) {
+    let text = "w"
+    let words: u64 = 1
+    for _ in 0..t.pick(30) { text.push(" k${t.pick(5)}"); words += 1 }
+    let sum: u64 = 0
+    provide { Stop.None } { for r in top(text, 100)? { sum += r.count } }
+    assert sum == words
+}

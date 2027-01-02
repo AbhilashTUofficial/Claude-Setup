@@ -1,0 +1,53 @@
+namespace ledger
+
+const SAMPLE: str = "rent,-900\nada, 250\n\nada,50\nbob,300\n"
+
+test "totals, counts and ordering" {
+    let rows = balances(SAMPLE)?
+    assert render(rows) == "ada: 300 (2)\nbob: 300 (1)\nrent: -900 (1)\n"
+}
+
+test "a bad line names its number" {
+    assert (try balances("ada,1\noops\n")) == Result<Vec<Balance>, LedgerError>.Err(.BadLine { line: 2 })
+}
+
+test "refinement rejects out of range" {
+    let got = balances("ada,1000000001") catch {
+        LedgerError.OutOfRange { line } => { assert line == 1; Vec.new<Balance>() }
+        LedgerError.BadLine { .. } => { assert false; Vec.new<Balance>() }
+    }
+    assert got.is_empty()
+}
+
+test "json round trip" {
+    let rows = balances(SAMPLE)?
+    assert std.json.decode<Vec<Balance>>(std.json.encode(rows))? == rows
+}
+
+test "main end to end with fakes" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("LEDGER", "/l.csv")
+        std.sys.write_text("/l.csv", "ada,5\n")?
+        assert main() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "ada: 5 (1)\n"
+    }
+}
+
+test "main reports a missing file" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert main() == 1
+    }
+}
+
+test "sum of balances equals sum of inputs" (seed: u64, mut t: std.Tape) {
+    let text = ""
+    let want: i64 = 0
+    for _ in 0..t.pick(20) {
+        let cents = t.pick(2001).to_i64() - 1000
+        text.push("acct${t.pick(4)},$cents\n")
+        want += cents
+    }
+    let got: i64 = 0
+    for r in balances(text)? { got += r.cents }
+    assert got == want
+}
