@@ -43,6 +43,31 @@ echo
 # Helpers
 # ---------------------------------------------------------------------------
 
+# Creates a real link or fails. On Windows, Git Bash's plain `ln -s` silently
+# makes a copy and reports success, so directories get a junction instead
+# (no admin rights or Developer Mode needed) and files a native symlink.
+make_link() {
+  local src="$1"
+  local dest="$2"
+
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+      if [ -d "$src" ]; then
+        LINK_SRC="$(cygpath -w "$src")" LINK_DEST="$(cygpath -w "$dest")" \
+          powershell.exe -NoProfile -NonInteractive -Command \
+          'New-Item -ItemType Junction -Path $env:LINK_DEST -Target $env:LINK_SRC -ErrorAction Stop | Out-Null' \
+          >/dev/null 2>&1
+      else
+        MSYS=winsymlinks:nativestrict CYGWIN=winsymlinks:nativestrict \
+          ln -s "$src" "$dest" 2>/dev/null
+      fi
+      ;;
+    *)
+      ln -s "$src" "$dest" 2>/dev/null
+      ;;
+  esac
+}
+
 link_or_copy() {
   local src="$1"
   local dest="$2"
@@ -54,11 +79,11 @@ link_or_copy() {
 
   mkdir -p "$(dirname "$dest")"
 
-  if ln -s "$src" "$dest" 2>/dev/null; then
+  if make_link "$src" "$dest"; then
     echo "  linked: $dest -> $src"
   else
     cp -r "$src" "$dest"
-    echo "  copied (symlink unavailable): $dest"
+    echo "  copied (link unavailable, won't update on git pull): $dest"
   fi
 }
 
