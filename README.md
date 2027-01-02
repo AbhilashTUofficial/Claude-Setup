@@ -23,11 +23,12 @@ work on any machine.
    ./claude-setup.sh
    ```
 
-   This is machine-wide, not project-specific — it symlinks every skill in
+   This is machine-wide, not project-specific — it links every skill in
    [`skills/`](skills/) and the shared [`config/`](config/) files into your
-   **global** `~/.claude/` folder (falling back to a copy if symlinks aren't
-   available on your machine), so a skill either of us creates shows up for
-   both of us on every project, on every machine. It also prints what to add
+   **global** `~/.claude/` folder (junctions for skills on Windows, symlinks
+   elsewhere, falling back to a copy if a link can't be made), so a skill
+   either of us creates shows up for both of us on every project, on every
+   machine once you pull and re-run the script. It also prints what to add
    to your global `CLAUDE.md` for [`rules/`](rules/) and how to load
    [`credentials/`](credentials/) — it never copies those two, since one's
    meant to be adapted rather than symlinked and the other is live secrets.
