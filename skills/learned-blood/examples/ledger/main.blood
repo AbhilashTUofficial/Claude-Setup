@@ -1,0 +1,74 @@
+/// Reads `account,cents` lines and reports balances as text or JSON.
+namespace ledger
+
+/// Cents are bounded, so a balance can never overflow on a realistic file.
+pub type Cents = i64 where self >= -1_000_000_000 && self <= 1_000_000_000
+
+@derive(Eq, Show)
+pub enum LedgerError {
+    BadLine { line: u64 }
+    OutOfRange { line: u64 }
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Balance {
+    pub account: str
+    pub cents: i64
+    pub entries: u64
+}
+
+/// Parses one line; `line` is only for the error message.
+priv fn parse_line(text: str, line: u64) -> (str, i64) fails { LedgerError } {
+    let kv = text.split_once(",") catch { NotFound {} => fail LedgerError.BadLine { line } }
+    let raw = std.num.parse_i64(kv.after.trim()) catch { _ => fail LedgerError.BadLine { line } }
+    if Cents.check(raw) is .None { fail LedgerError.OutOfRange { line } }
+    (kv.before.trim(), raw)
+}
+
+/// Totals per account, largest first, then by name.
+pub fn balances(text: str) -> Vec<Balance> fails { LedgerError } {
+    let index: Map<str, u64> = Map.new()
+    let out: Vec<Balance> = []
+    let line: u64 = 0
+    for raw in text.lines() {
+        line += 1
+        let trimmed = raw.trim()
+        if trimmed.is_empty() { continue }
+        let (account, cents) = parse_line(trimmed, line)?
+        if index.lookup(account) is .Some(i) {
+            out[i].cents += cents
+            out[i].entries += 1
+        } else {
+            index.insert(account.clone(), out.len())
+            out.push(Balance { account, cents, entries: 1 })
+        }
+    }
+    out.sort_by { a, b =>
+        match b.cents.cmp(a.cents) {
+            .Equal => a.account.cmp(b.account),
+            o => o,
+        }
+    }
+    out
+}
+
+pub fn render(rows: Vec<Balance>) -> str {
+    let s = ""
+    for r in rows { s.push("${r.account}: ${r.cents} (${r.entries})\n") }
+    s
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let path = std.sys.Env.var("LEDGER") ?? "ledger.csv"
+    let json = (std.sys.Env.var("FORMAT") ?? "text") == "json"
+    try {
+        let rows = balances(std.sys.Fs.read_text(path)?)?
+        std.sys.Stdio.write_out(if json { std.json.encode(rows) } else { render(rows) })?
+        0
+    } catch {
+        LedgerError.BadLine { line } => { std.sys.Stdio.eprintln("line $line: expected account,cents"); 2 }
+        LedgerError.OutOfRange { line } => { std.sys.Stdio.eprintln("line $line: amount out of range"); 2 }
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("$path is not UTF-8"); 2 }
+        std.sys.IoError { path: p, .. } => { std.sys.Stdio.eprintln("cannot read $p"); 1 }
+    }
+}

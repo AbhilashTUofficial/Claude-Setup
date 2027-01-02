@@ -1,0 +1,34 @@
+name: "Blood"
+slug: "blood"
+knowledge_schema_version: 1
+
+technology:
+  package: "blood (compiler toolchain)"
+  version_studied: "0.0.30 (latest release as of 2027-01-02)"
+  ecosystem: "own toolchain; first-party packages fetched from the compiler's Git tag"
+
+sources:
+  - type: repository
+    url: "https://github.com/anomalyco/blood"
+    commit: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"   # tag v0.0.30, the baseline; default-branch HEAD read for comparison: dc13cb111b1c92e4ddf7b307a2be424a31796781 (1,004 commits later)
+    retrieved_at: "2027-01-02"
+  - type: documentation
+    url: "https://blood-lang.org/"   # tracks the development branch, not the release
+    retrieved_at: "2027-01-02"
+  - type: security-advisories
+    url: "https://github.com/anomalyco/blood/security/advisories"   # 44 published, all read by title; ownership ones read in full
+    retrieved_at: "2027-01-02"
+  - type: repository
+    url: "https://github.com/anomalyco/blood-benchmarks"   # README only
+    retrieved_at: "2027-01-02"
+  - type: independent-review
+    url: "https://news.sulat.com/2026/12/23/blood-compiler/"
+    retrieved_at: "2027-01-02"
+
+source_visibility: public
+compiled_at: "2027-01-02"
+last_refreshed: "2027-01-02"
+freshness: fresh                # expect this to age within days: releases are near-daily
+coverage_status: partial        # VM, native Windows builds, threads, FFI, SQLite, Wasm hello and core compiler areas exercised; HTTP, UI, sanitizers, macOS/Linux, large projects not run
+confidence: medium              # language rules and native behaviour confirmed by running; performance claims beyond small local timings rest on other people's reports
+unresolved_count: 11            # numbered list in research/unresolved.md

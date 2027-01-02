@@ -1,0 +1,6 @@
+Package {
+    name: "ledger"
+    version: "0.1.0"
+    entry: "ledger.main"
+    caps: [.Env, .Fs, .Stdio]
+}
