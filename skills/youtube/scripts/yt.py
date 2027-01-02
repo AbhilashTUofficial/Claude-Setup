@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -178,20 +179,19 @@ def choose(info, a):
     return "+".join(f["format_id"] for f in pick), ["--merge-output-format", "mp4"], ending, False, note
 
 
-def run(args):
+def run(args, **kw):
     return subprocess.run(["yt-dlp", "--ignore-config", "--no-playlist", "--color", "never",
-                           "--encoding", "utf-8", *args],
-                          stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
+                           "--encoding", "utf-8", *args], encoding="utf-8", errors="replace", **kw)
 
 
-def main():
-    for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8", errors="replace")
+def parse(argv):
     # Turn --720 into --height=720, so any resolution works.
-    argv = [re.sub(r"^--(\d{3,4})p?$", r"--height=\1", arg) for arg in sys.argv[1:]]
+    argv = [re.sub(r"^--(\d{3,4})p?$", r"--height=\1", arg) for arg in argv]
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
                                 epilog="Any resolution works as an option: --480, --720, --1080 ...")
-    p.add_argument("url")
+    p.add_argument("url", nargs="?")
+    p.add_argument("--window", action="store_true", help="open a new terminal window and run there")
+    p.add_argument("--stay", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--audio-only", action="store_true")
     p.add_argument("--video-only", action="store_true")
     p.add_argument("--height", type=int, metavar="N", help="same as --N")
@@ -209,42 +209,111 @@ def main():
     if a.format and not a.audio_only:
         p.error("--format needs --audio-only")
     a.format = a.format or "mp3"
+    a.chosen = bool(a.audio_only or a.video_only or a.height or a.id)
+    return a
 
-    vid = video_id(a.url)
-    if not vid:
-        sys.exit("That is not a link to one YouTube video.")
-    for tool, how in INSTALL.items():
-        if not shutil.which(tool):
-            sys.exit(f"{tool} is not installed. Install it with: {how}")
 
-    got = run(["-J", "--no-warnings", "--", f"https://www.youtube.com/watch?v={vid}"])
-    if got.returncode or not got.stdout.strip():
-        sys.exit("YouTube did not return this video (see the message above).")
-    info = json.loads(got.stdout)
-    if info.get("is_live") or info.get("live_status") == "is_upcoming":
-        sys.exit("This is a live or upcoming stream. Try again after it ends.")
-    if not (a.audio_only or a.video_only or a.height or a.id):
-        return show(info)
+def answer_to_args(answer, info):
+    """What the user typed at the prompt, as options: 720, audio, 251, or the options themselves."""
+    words = answer.split()
+    if len(words) != 1 or words[0].startswith("-"):
+        return words
+    word = words[0].lower()
+    if word in ("audio", "mp3"):
+        return ["--audio-only"]
+    height = re.fullmatch(r"(\d{3,4})p?", word)
+    if height and int(height[1]) in {res(f) for f in info.get("formats") or [] if has_video(f)}:
+        return [f"--height={height[1]}"]
+    return [f"--id={words[0]}"]
 
+
+def download(info, raw, a):
     fmt, extra, ending, is_audio, note = choose(info, a)
     if note:
         print(note)
     folder = Path(a.out).expanduser() if a.out else Path.home() / ("Music" if is_audio else "Videos")
     folder.mkdir(parents=True, exist_ok=True)
-    # Reuse the details already fetched, so YouTube is asked only once.
-    fd, saved = tempfile.mkstemp(suffix=".json")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(got.stdout)
-        done = run(["--load-info-json", saved, "-f", fmt, *extra, "--no-overwrites",
-                    "--no-progress", "--no-simulate", "--print", "after_move:filepath",
+    with tempfile.TemporaryDirectory() as tmp:
+        # Reuse the details already fetched, so YouTube is asked only once.
+        saved, result = Path(tmp, "info.json"), Path(tmp, "path.txt")
+        saved.write_text(raw, encoding="utf-8")
+        done = run(["--load-info-json", str(saved), "-f", fmt, *extra, "--no-overwrites", "--quiet",
+                    "--progress" if sys.stdout.isatty() else "--no-progress",
+                    "--print-to-file", "after_move:filepath", str(result),
                     "-P", str(folder), "-o", f"%(title).150B [%(id)s]{ending}.%(ext)s"])
-    finally:
-        os.unlink(saved)
-    path = Path(done.stdout.strip().splitlines()[-1]) if done.stdout.strip() else None
+        lines = result.read_text(encoding="utf-8").splitlines() if result.is_file() else []
+    path = Path(lines[-1]) if lines else None
     if done.returncode or not path or not path.is_file():
         sys.exit("Download failed (see the message above).")
     print(f"Saved: {path}\nSize: {mb(path.stat().st_size)}")
+
+
+def open_window(a, argv):
+    """Run this script again in a terminal window of its own."""
+    args = [x for x in argv if x not in ("--window", a.url)]
+    if a.url:
+        args.insert(0, f"https://www.youtube.com/watch?v={video_id(a.url)}")
+    if os.name != "nt":
+        print("Run this in a terminal:\n" + shlex.join(["python3", os.path.abspath(__file__), *args]))
+        return
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "--stay", *args],
+                     cwd=Path.home(), creationflags=subprocess.CREATE_NEW_CONSOLE)
+    print("Opened a terminal window.")
+
+
+def work(a, argv):
+    asking = sys.stdin.isatty() and sys.stdout.isatty()
+    if not a.url and asking and not a.window:
+        a.url = input("Paste a YouTube link: ").strip()
+    if (a.url or not a.window) and not video_id(a.url or ""):
+        sys.exit("That is not a link to one YouTube video.")
+    for tool, how in INSTALL.items():
+        if not shutil.which(tool):
+            sys.exit(f"{tool} is not installed. Install it with: {how}")
+    if a.window:
+        return open_window(a, argv)
+
+    print("Asking YouTube for the formats...", file=sys.stderr)
+    got = run(["-J", "--no-warnings", "--", f"https://www.youtube.com/watch?v={video_id(a.url)}"],
+              stdout=subprocess.PIPE)
+    if got.returncode or not got.stdout.strip():
+        sys.exit("YouTube did not return this video (see the message above).")
+    info = json.loads(got.stdout)
+    if info.get("is_live") or info.get("live_status") == "is_upcoming":
+        sys.exit("This is a live or upcoming stream. Try again after it ends.")
+    if a.chosen:
+        return download(info, got.stdout, a)
+    show(info)
+    while asking:
+        answer = input("\nType 720, audio, an ID such as 251, or an option from the list.\n"
+                       "Press Enter to finish: ").strip()
+        if not answer:
+            return
+        try:
+            choice = parse(answer_to_args(answer, info))
+            choice.out = choice.out or a.out
+            if choice.chosen:
+                download(info, got.stdout, choice)
+        except SystemExit as e:  # a wrong choice should not close the window
+            if isinstance(e.code, str):
+                print(e.code)
+
+
+def main():
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    a = parse(sys.argv[1:])
+    try:
+        work(a, sys.argv[1:])
+    except SystemExit as e:
+        if not a.stay:
+            raise
+        print(e.code)
+        a.chosen = True
+    except (KeyboardInterrupt, EOFError):
+        sys.exit("\nStopped.")
+    if a.stay and a.chosen:
+        input("\nPress Enter to close.")
 
 
 if __name__ == "__main__":
